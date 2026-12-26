@@ -641,15 +641,25 @@ fn extrude_base(s: &Session, p: &Value) -> Option<(Vec3, Vec3)> {
 }
 
 /// How far an extrude with these parameters goes from its profile along the profile's normal
-/// (negative: the other way). To an object, the target's height, on whichever side it is: the
-/// extrude goes there and its `direction` does not count (#1633). Otherwise its distance, turned
-/// round for the negative direction.
+/// (negative: the other way). To an object, where it reaches on whichever side the target is:
+/// the extrude goes there and its `direction` does not count (#1633). A point picked on a face
+/// ends where the extrusion meets that face: on a curved face the crossing nearest the picked
+/// point's level, where the build cuts the tool back, not the picked point's own level (T-8746).
+/// Otherwise its distance, turned round for the negative direction.
 pub fn extrude_reach(s: &Session, p: &Value) -> Option<f64> {
     if let Some(to) = p.get("to") {
         let (base, n) = extrude_base(s, p)?;
-        let h = match object_target(s, to, base, n, s.active_component)? {
-            ObjectTarget::Point(t) => (t - base).dot(n),
-            ObjectTarget::Level(h) => h,
+        let h = if let Some(point) = vec3(to) {
+            // As `height_at` measures To Object in the build: the picked face's crossing along the
+            // profile's normal, so a curved target face is not probed as if it were its pick's plane.
+            let st = s.model.state();
+            let plane = cad_values::Plane::from_normal(base, n)?;
+            solidcraft_doc::object_height(&st, &plane, base, point)
+        } else {
+            match object_target(s, to, base, n, s.active_component)? {
+                ObjectTarget::Point(t) => (t - base).dot(n),
+                ObjectTarget::Level(h) => h,
+            }
         };
         return Some(h).filter(|h| h.is_finite());
     }

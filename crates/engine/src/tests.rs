@@ -5277,6 +5277,32 @@ fn extrude_auto_operation_follows_the_to_object() {
     assert_eq!(extrude_reach(&s, &json!({"face": [20, 15, 20], "distance": 5, "direction": "negative"})), Some(-5.0));
 }
 
+/// T-8746: a profile below a barrel extruded To Object to the barrel's outside curved side stops
+/// where the extrusion meets the barrel, not at the picked point's level. The picked point here is
+/// at z = 40 on the side; straight above the profile the barrel's outer face is at z = -50.
+/// Probing halfway to the picked level would land inside the barrel at z = -15 and choose Cut,
+/// though the tool only spans the open air from z = -70 to z = -50 and joins the barrel as a boss.
+#[test]
+fn extrude_auto_operation_reaches_a_curved_to_object_face_from_outside() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 50, "height": 200, "base": [0, -100, 0], "axis": "Y", "body_name": "Barrel"}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, -70], "x_dir": [1, 0, 0], "y_dir": [0, -1, 0]}, "name": "Boss"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 10}));
+    run(&mut s, "sketch.finish", json!({}));
+    let p = json!({"sketch": "Boss", "to": [30, 0, 40], "distance": "110 mm", "direction": "negative"});
+    let reach = extrude_reach(&s, &p).unwrap();
+    assert!((reach + 20.0).abs() < 1e-6, "the extrusion crosses the barrel's face at z = -50, 20 mm up: {reach}");
+    assert_eq!(auto_operation(&s, &p).unwrap(), Some("join"));
+    let mut auto = p.clone();
+    auto["operation"] = json!("auto");
+    run(&mut s, "solid.extrude", auto);
+    let st = s.model.state();
+    assert_eq!(st.bodies.len(), 1, "the boss joins the barrel");
+    let barrel = PI * 50.0 * 50.0 * 200.0;
+    let volume = solidcraft_kernel::measure(&st.body("Barrel").unwrap().body).unwrap().volume;
+    assert!(volume > barrel + 6000.0, "the boss adds material outside the barrel: {volume} against {barrel}");
+}
+
 /// #1678: a hole's `position` takes length expressions, keeps them and follows the parameters: a
 /// hole on a plate's middle line stays there when the plate gets wider. A position of plain
 /// numbers is stored as before, with no `at`.
